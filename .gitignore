@@ -1,0 +1,26 @@
+# Environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Experiment artifacts & checkpoints
+runs/
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+*.bin
+predictions_*.json
+
+# Secrets & local config
+.env
+.env.*
+*.pem
+*.key
