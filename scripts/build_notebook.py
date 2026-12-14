@@ -55,7 +55,7 @@ def build_notebook(
             "    print(f'GPU: {gpu_name} | VRAM: {vram_gb:.1f} GB | bfloat16: {bf16_ok}')\n"
             "else:\n"
             "    print('WARNING: No GPU detected. Switch Runtime -> L4 GPU for acceptable speed.')\n\n"
-            "!pip install -q --upgrade \"transformers>=4.57\" \"peft>=0.14\" accelerate datasets bashlex pydantic scipy matplotlib tqdm\n"
+            "!pip install -q --upgrade \"transformers>=4.57\" \"peft>=0.14\" accelerate datasets \"pyarrow>=19.0.0,<24\" bashlex pydantic scipy matplotlib tqdm\n"
         )
     )
 
