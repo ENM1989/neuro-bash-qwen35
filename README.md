@@ -8,14 +8,11 @@ Progress is evaluated strictly against **MIT-CSAIL's `westenfelder/NL2SH-ALFA`**
 
 ---
 
-## Colab Setup (Private GitHub Repo)
+## Colab Setup
 
-1. Open the notebook via Colab's GitHub integration:
-   `https://colab.research.google.com/github/ENM1989/neuro-bash-qwen35/blob/main/notebooks/neuro_bash_colab.ipynb`
-   *(Enable "Include private repos" when authenticating GitHub in Colab.)*
+1. Click the **Open in Colab** badge above (or open `https://colab.research.google.com/github/ENM1989/neuro-bash-qwen35/blob/main/notebooks/neuro_bash_colab.ipynb`).
 2. Select **Runtime → Change runtime type → L4 GPU** (24 GB VRAM; also runs on T4 or A100).
-3. Add a **read-only GitHub Personal Access Token** (with `repo` read access to `ENM1989/neuro-bash-qwen35`) in Colab's left-sidebar **Secrets (🔑)** under the name `GITHUB_TOKEN` (if omitted, Cell 2 prompts via `getpass`).
-4. Run a quick smoke test first (`GENERATIONS=5`, `TEST_LIMIT=50`) or run the full 600-task benchmark (`TEST_LIMIT=0`, `GENERATIONS=60`).
+3. Run a quick smoke test first (`GENERATIONS=5`, `TEST_LIMIT=50`) or run the full 600-task benchmark (`TEST_LIMIT=0`, `GENERATIONS=60`).
 
 ---
 

@@ -78,7 +78,7 @@ def main() -> None:
     )
     parser.add_argument("--owner", default=DEFAULT_REPO_OWNER)
     parser.add_argument("--repo-name", default=DEFAULT_REPO_NAME)
-    parser.add_argument("--private", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--private", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--dry-run", action="store_true", help="Only build and validate notebook.")
     parser.add_argument("--init-repo", action="store_true", help="Create remote repo if missing.")
     parser.add_argument("--push", action="store_true", help="Stage, commit, and push to origin/main.")
