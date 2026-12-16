@@ -104,6 +104,22 @@ def test_sandbox_execution_equivalence() -> None:
     assert bd_unsafe.fitness == -0.5
 
 
+def test_sandbox_handles_sed_and_binary_output() -> None:
+    res_sed = evaluate_sandbox_equivalence(
+        pred_cmd="sed 's/alpha/omega/g' file.txt",
+        gold_cmds=["sed 's/alpha/omega/g' file.txt"],
+    )
+    assert res_sed.executed
+    assert res_sed.passed
+
+    res_bin = evaluate_sandbox_equivalence(
+        pred_cmd="printf '\\xff\\xfe'",
+        gold_cmds=["printf '\\xff\\xfe'"],
+    )
+    assert res_bin.executed
+    assert res_bin.passed
+
+
 def test_statistical_significance_helpers() -> None:
     base = [0.2, 0.3, 0.25, 0.4, 0.1, 0.2]
     evol = [0.6, 0.7, 0.65, 0.8, 0.5, 0.6]

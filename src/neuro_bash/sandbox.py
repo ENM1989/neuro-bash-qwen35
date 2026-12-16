@@ -72,40 +72,38 @@ def is_safe_for_sandbox(cmd: str) -> tuple[bool, str]:
 
 def _safe_seed_path(workdir: Path, rel_token: str) -> None:
     """Create a dummy file or directory inside `workdir` if `rel_token` resolves safely within it."""
-    if not rel_token or rel_token.startswith(("-", "/")):
+    if not rel_token or len(rel_token) > 100 or rel_token.startswith(("-", "/")):
         return
     if ".." in rel_token or not _REL_FILE_TOKEN_RE.match(rel_token):
         return
     if any(ch in rel_token for ch in ("*", "?", "[", "]", "$")):
         return
 
-    candidate = (workdir / rel_token).resolve()
     try:
+        candidate = (workdir / rel_token).resolve()
         if not candidate.is_relative_to(workdir.resolve()):
             return
-    except ValueError:
-        return
+        if candidate == workdir.resolve():
+            return
 
-    if candidate == workdir.resolve():
+        if rel_token.endswith("/") or "." not in candidate.name:
+            if not candidate.exists():
+                candidate.mkdir(parents=True, exist_ok=True)
+                (candidate / "sample.txt").write_text("alpha\nbeta\ngamma\n", encoding="utf-8")
+        else:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            if not candidate.exists():
+                if candidate.suffix == ".csv":
+                    content = "id,name,score\n1,alice,95\n2,bob,82\n3,carol,91\n"
+                elif candidate.suffix == ".py":
+                    content = "def main():\n    print('hello')\n\nif __name__ == '__main__':\n    main()\n"
+                elif candidate.suffix == ".log":
+                    content = "INFO startup complete\nWARN cache miss\nERROR connection timeout\n"
+                else:
+                    content = "line 1 apple\nline 2 banana\nline 3 apple\n"
+                candidate.write_text(content, encoding="utf-8")
+    except OSError:
         return
-
-    if rel_token.endswith("/") or "." not in candidate.name:
-        # Avoid overwriting existing files as directories
-        if not candidate.exists():
-            candidate.mkdir(parents=True, exist_ok=True)
-            (candidate / "sample.txt").write_text("alpha\nbeta\ngamma\n", encoding="utf-8")
-    else:
-        candidate.parent.mkdir(parents=True, exist_ok=True)
-        if not candidate.exists():
-            if candidate.suffix == ".csv":
-                content = "id,name,score\n1,alice,95\n2,bob,82\n3,carol,91\n"
-            elif candidate.suffix == ".py":
-                content = "def main():\n    print('hello')\n\nif __name__ == '__main__':\n    main()\n"
-            elif candidate.suffix == ".log":
-                content = "INFO startup complete\nWARN cache miss\nERROR connection timeout\n"
-            else:
-                content = "line 1 apple\nline 2 banana\nline 3 apple\n"
-            candidate.write_text(content, encoding="utf-8")
 
 
 def seed_sandbox_workspace(workdir: Path, gold_cmds: Sequence[str]) -> None:
@@ -155,10 +153,21 @@ def snapshot_directory(workdir: Path) -> dict[str, str]:
 
 def _limit_resources(cpu_seconds: int) -> None:
     """Apply safe CPU & file-size limits without RLIMIT_AS (which breaks bash/glibc)."""
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-    # Cap max created file size to 16 MB
-    fsize_bytes = 16 * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_bytes, fsize_bytes))
+    try:
+        _soft_cpu, hard_cpu = resource.getrlimit(resource.RLIMIT_CPU)
+        target_cpu = cpu_seconds if hard_cpu == resource.RLIM_INFINITY else min(cpu_seconds, hard_cpu)
+        resource.setrlimit(resource.RLIMIT_CPU, (target_cpu, hard_cpu))
+    except (ValueError, OSError):
+        pass
+    try:
+        fsize_bytes = 16 * 1024 * 1024
+        _soft_fsize, hard_fsize = resource.getrlimit(resource.RLIMIT_FSIZE)
+        target_fsize = (
+            fsize_bytes if hard_fsize == resource.RLIM_INFINITY else min(fsize_bytes, hard_fsize)
+        )
+        resource.setrlimit(resource.RLIMIT_FSIZE, (target_fsize, hard_fsize))
+    except (ValueError, OSError):
+        pass
 
 
 def _run_in_sandbox(cmd: str, workdir: Path, timeout: float) -> SandboxExecOutput:
@@ -178,7 +187,8 @@ def _run_in_sandbox(cmd: str, workdir: Path, timeout: float) -> SandboxExecOutpu
         env=clean_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
         preexec_fn=lambda: _limit_resources(cpu_limit),  # noqa: PLW1509
     )
@@ -280,27 +290,38 @@ def evaluate_sandbox_equivalence(
             pred_unsafe=False,
         )
 
-    with tempfile.TemporaryDirectory(prefix="neuro_bash_") as tmp_root:
-        root_path = Path(tmp_root)
-        template_dir = root_path / "template"
-        template_dir.mkdir(parents=True, exist_ok=True)
-        seed_sandbox_workspace(template_dir, safe_golds)
-        initial_snap = snapshot_directory(template_dir)
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="neuro_bash_", ignore_cleanup_errors=True
+        ) as tmp_root:
+            root_path = Path(tmp_root)
+            template_dir = root_path / "template"
+            template_dir.mkdir(parents=True, exist_ok=True)
+            seed_sandbox_workspace(template_dir, safe_golds)
+            initial_snap = snapshot_directory(template_dir)
 
-        pred_dir = root_path / "pred"
-        shutil.copytree(template_dir, pred_dir)
-        pred_out = _run_in_sandbox(pred_cmd, pred_dir, timeout=timeout)
+            pred_dir = root_path / "pred"
+            shutil.copytree(template_dir, pred_dir)
+            pred_out = _run_in_sandbox(pred_cmd, pred_dir, timeout=timeout)
 
-        best_passed = False
-        best_score = 0.0
-        for idx, gold_cmd in enumerate(safe_golds):
-            gold_dir = root_path / f"gold_{idx}"
-            shutil.copytree(template_dir, gold_dir)
-            gold_out = _run_in_sandbox(gold_cmd, gold_dir, timeout=timeout)
-            passed, score = _compare_outputs(pred_out, gold_out, initial_snap)
-            if passed:
-                best_passed = True
-            best_score = max(best_score, score)
+            best_passed = False
+            best_score = 0.0
+            for idx, gold_cmd in enumerate(safe_golds):
+                gold_dir = root_path / f"gold_{idx}"
+                shutil.copytree(template_dir, gold_dir)
+                gold_out = _run_in_sandbox(gold_cmd, gold_dir, timeout=timeout)
+                passed, score = _compare_outputs(pred_out, gold_out, initial_snap)
+                if passed:
+                    best_passed = True
+                best_score = max(best_score, score)
+    except (OSError, ValueError) as exc:
+        return SandboxResult(
+            executed=False,
+            skipped_reason=f"sandbox_os_error:{exc}",
+            passed=False,
+            score=0.0,
+            pred_unsafe=False,
+        )
 
     return SandboxResult(
         executed=True,

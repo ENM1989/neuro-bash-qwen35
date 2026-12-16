@@ -125,7 +125,7 @@ def build_notebook(
             "EVAL_EVERY = 5 #@param {type:\"integer\"}\n"
             "VAL_SIZE = 150 #@param {type:\"integer\"}\n"
             "TEST_LIMIT = 0 #@param {type:\"integer\"}\n"
-            "ENABLE_SANDBOX = True #@param {type:\"boolean\"}\n"
+            "ENABLE_SANDBOX = False #@param {type:\"boolean\"}\n"
             "RESUME_FROM_CHECKPOINT = True #@param {type:\"boolean\"}\n"
             "SEED = 42 #@param {type:\"integer\"}\n\n"
             "import os\n"

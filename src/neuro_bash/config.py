@@ -63,7 +63,7 @@ class BenchmarkConfig(BaseModel):
     val_size: int = Field(default=150, ge=10)
     test_limit: int | None = Field(default=None, ge=1)
     sandbox_timeout_sec: float = Field(default=3.0, gt=0.1)
-    enable_sandbox: bool = True
+    enable_sandbox: bool = False
     bootstrap_samples: int = Field(default=1000, ge=100)
     seed: int = 42
 
