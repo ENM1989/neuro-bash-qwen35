@@ -123,6 +123,25 @@ def test_sandbox_handles_sed_and_binary_output() -> None:
     assert res_bin.passed
 
 
+def test_fitness_gates_syntax_reward_to_prevent_collapse() -> None:
+    wrong_valid = evaluate_command_fitness(
+        raw_output="echo x",
+        extracted_cmd="echo x",
+        refs=["find . -type f -name '*.py'"],
+        enable_sandbox=False,
+    )
+    partial_right = evaluate_command_fitness(
+        raw_output="find . -name '*.txt'",
+        extracted_cmd="find . -name '*.txt'",
+        refs=["find . -type f -name '*.py'"],
+        enable_sandbox=False,
+    )
+    assert wrong_valid.ast_f1 == 0.0
+    assert wrong_valid.fitness < 0.10
+    assert partial_right.ast_f1 > 0.25
+    assert partial_right.fitness > wrong_valid.fitness
+
+
 def test_statistical_significance_helpers() -> None:
     base = [0.2, 0.3, 0.25, 0.4, 0.1, 0.2]
     evol = [0.6, 0.7, 0.65, 0.8, 0.5, 0.6]

@@ -59,9 +59,11 @@ def evaluate_command_fitness(
     if pred_unsafe:
         fitness = -0.5
     elif sandbox_executed:
-        fitness = 0.45 * ast_f1 + 0.30 * sandbox_score + 0.15 * syntax_val + 0.10 * hygiene
+        gate = 0.25 + 0.75 * max(ast_f1, sandbox_score)
+        fitness = 0.45 * ast_f1 + 0.30 * sandbox_score + (0.15 * syntax_val + 0.10 * hygiene) * gate
     else:
-        fitness = 0.65 * ast_f1 + 0.20 * syntax_val + 0.15 * hygiene
+        gate = 0.25 + 0.75 * ast_f1
+        fitness = 0.75 * ast_f1 + (0.15 * syntax_val + 0.10 * hygiene) * gate
 
     # Small bonus for exact canonical match without exceeding 1.0
     if exact and not pred_unsafe:
