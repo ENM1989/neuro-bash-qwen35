@@ -5,10 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import torch
+from torch import nn
+
 from neuro_bash.benchmark import BenchmarkRunner, compare_reports
 from neuro_bash.config import BenchmarkConfig, ModelConfig
-from neuro_bash.dataset import build_bundle_from_rows
-from neuro_bash.model import GenerationOutput
+from neuro_bash.dataset import BashTask, TaskDatasetBundle, build_bundle_from_rows
+from neuro_bash.model import GenerationOutput, QwenBashGenerator
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -101,3 +104,52 @@ def test_colab_notebook_build_and_validate(tmp_path: Path) -> None:
     nb_path = write_notebook(output_path=tmp_path / "test_colab.ipynb")
     code_cells = validate_notebook_cells(nb_path)
     assert code_cells == 8
+
+
+def test_complexity_stratified_overlapping_batches() -> None:
+    tasks = [
+        BashTask(task_id=i, nl=f"task {i}", refs=["x" * ((i % 9) + 1) * 4])
+        for i in range(30)
+    ]
+    bundle = TaskDatasetBundle(evo_train=tasks, evo_val=[], test=[])
+    b1 = bundle.sample_train_batch(generation=1, batch_size=12, seed=42, overlap=0.5)
+    b2 = bundle.sample_train_batch(generation=2, batch_size=12, seed=42, overlap=0.5)
+    b2_again = bundle.sample_train_batch(generation=2, batch_size=12, seed=42, overlap=0.5)
+
+    assert len(b1) == 12
+    assert len(b2) == 12
+    assert [t.task_id for t in b2] == [t.task_id for t in b2_again]
+    shared = {t.task_id for t in b1} & {t.task_id for t in b2}
+    assert len(shared) >= 6
+
+
+def test_score_reference_probs_returns_valid_probs() -> None:
+    class _ToyLM(nn.Module):
+        def __init__(self, vocab_size: int = 32) -> None:
+            super().__init__()
+            self.emb = nn.Embedding(vocab_size, 8)
+            self.head = nn.Linear(8, vocab_size)
+
+        def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor | None = None):
+            logits = self.head(self.emb(input_ids))
+            return type("Out", (), {"logits": logits})()
+
+    class _ToyTokenizer:
+        padding_side = "left"
+        pad_token_id = 0
+        eos_token_id = 1
+        pad_token = "<pad>"
+        eos_token = "<eos>"
+
+        def __call__(self, text: str, **kwargs):
+            ids = [2 + (ord(c) % 28) for c in text][:12]
+            return {"input_ids": ids or [2]}
+
+    gen = QwenBashGenerator(ModelConfig(batch_size=2), model=_ToyLM(), tokenizer=_ToyTokenizer())
+    probs = gen.score_reference_probs(
+        ["list files", "count lines"],
+        ["ls -la", "wc -l file.txt"],
+    )
+    assert len(probs) == 2
+    assert all(0.0 < p <= 1.0 for p in probs)
+    assert gen.tokenizer.padding_side == "left"

@@ -41,16 +41,68 @@ class TaskDatasetBundle:
     num_filtered_leaks: int = 0
     num_deduped_train: int = 0
 
-    def sample_train_batch(self, generation: int, batch_size: int, seed: int) -> list[BashTask]:
-        """Deterministically sample a mini-batch for a given generation (common random numbers)."""
+    def _complexity_strata(self) -> list[list[BashTask]]:
+        ordered = sorted(self.evo_train, key=lambda t: (len(t.primary_ref), t.task_id))
+        n = len(ordered)
+        if n < 3:
+            return [ordered]
+        c1 = n // 3
+        c2 = (2 * n) // 3
+        return [ordered[:c1], ordered[c1:c2], ordered[c2:]]
+
+    def sample_train_batch(
+        self,
+        generation: int,
+        batch_size: int,
+        seed: int,
+        overlap: float = 0.0,
+    ) -> list[BashTask]:
+        """Deterministically sample a complexity-stratified, optionally overlapping mini-batch."""
         if not self.evo_train:
             raise ValueError("evo_train dataset is empty")
-        rng = random.Random(seed + generation * 1009)
         if batch_size >= len(self.evo_train):
+            rng = random.Random(seed + generation * 1009)
             shuffled = list(self.evo_train)
             rng.shuffle(shuffled)
             return shuffled
-        return rng.sample(self.evo_train, batch_size)
+
+        strata = self._complexity_strata()
+        current_batch: list[BashTask] = []
+        start_gen = generation if overlap <= 0.0 or generation <= 1 else 1
+        for gen_step in range(start_gen, generation + 1):
+            rng = random.Random(seed + gen_step * 1009)
+            kept: list[BashTask] = []
+            if gen_step > 1 and overlap > 0.0 and current_batch:
+                keep_n = min(len(current_batch), max(0, int(batch_size * overlap)))
+                if keep_n > 0:
+                    kept = rng.sample(current_batch, keep_n)
+
+            kept_ids = {t.task_id for t in kept}
+            need = batch_size - len(kept)
+            fresh: list[BashTask] = []
+            num_strata = len(strata)
+            per_stratum = need // num_strata
+            remainder = need % num_strata
+            for s_idx, stratum in enumerate(strata):
+                take = per_stratum + (1 if s_idx < remainder else 0)
+                pool = [t for t in stratum if t.task_id not in kept_ids]
+                if len(pool) >= take:
+                    chosen = rng.sample(pool, take)
+                else:
+                    chosen = list(pool)
+                fresh.extend(chosen)
+                kept_ids.update(t.task_id for t in chosen)
+
+            if len(kept) + len(fresh) < batch_size:
+                remaining_pool = [t for t in self.evo_train if t.task_id not in kept_ids]
+                shortfall = min(len(remaining_pool), batch_size - len(kept) - len(fresh))
+                if shortfall > 0:
+                    fresh.extend(rng.sample(remaining_pool, shortfall))
+
+            current_batch = kept + fresh
+            rng.shuffle(current_batch)
+
+        return current_batch
 
 
 def normalize_nl(text: str) -> str:

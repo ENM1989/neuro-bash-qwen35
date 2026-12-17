@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,46 @@ def zscore_transform(values: Sequence[float] | np.ndarray) -> np.ndarray:
     return (arr - float(arr.mean())) / std
 
 
+def pair_zscore_weights(all_fitness: Sequence[float] | np.ndarray, clip: float = 3.0) -> np.ndarray:
+    """Compute baseline-invariant, outlier-clipped antithetic pair weights from [f0+, f0-, ...]."""
+    arr = np.asarray(all_fitness, dtype=np.float64)
+    if arr.size < 2:
+        return np.zeros(0, dtype=np.float64)
+    diffs = arr[0::2] - arr[1::2]
+    if diffs.size == 0 or float(np.max(np.abs(diffs))) < 1e-8:
+        return np.zeros_like(diffs)
+    rms = float(np.sqrt(np.mean(diffs ** 2))) + 1e-8
+    return np.clip(diffs / rms, -clip, clip)
+
+
+def cosine_anneal_lr(
+    base_lr: float,
+    min_ratio: float,
+    generation: int,
+    total_generations: int,
+) -> float:
+    """Cosine-anneal ES learning rate from `base_lr` down to `base_lr * min_ratio`."""
+    if total_generations <= 1:
+        return base_lr
+    progress = min(1.0, max(0.0, (generation - 1) / float(total_generations - 1)))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return float(base_lr * (min_ratio + (1.0 - min_ratio) * cosine))
+
+
+def adapt_sigma_value(
+    sigma: float,
+    std_fitness: float,
+    sigma_min: float,
+    sigma_max: float,
+) -> float:
+    """Adapt perturbation scale based on population fitness spread."""
+    if std_fitness < 1e-5:
+        return float(min(sigma_max, sigma * 1.15))
+    if std_fitness > 0.08:
+        return float(max(sigma_min, sigma * 0.90))
+    return float(sigma)
+
+
 def shape_fitness(values: Sequence[float], method: str) -> np.ndarray:
     """Apply configured fitness shaping."""
     if method == "zscore":
@@ -82,15 +123,25 @@ class AdamState:
         self,
         params: dict[str, torch.Tensor],
         grads: dict[str, torch.Tensor],
+        max_grad_norm: float = 1.0,
+        lr_override: float | None = None,
     ) -> float:
-        """Apply one AdamW ascent step to maximize fitness; returns update L2 norm."""
+        """Apply one clipped AdamW ascent step to maximize fitness; returns update L2 norm."""
+        grad_sq_norm = sum(float(g.pow(2).sum().item()) for g in grads.values())
+        grad_norm = grad_sq_norm ** 0.5
+        if grad_norm < 1e-12:
+            return 0.0
+
+        clip_coef = min(1.0, max_grad_norm / (grad_norm + 1e-12)) if max_grad_norm > 0.0 else 1.0
+        lr = self.lr if lr_override is None else lr_override
+
         self.step_count += 1
         bias_corr1 = 1.0 - (self.beta1 ** self.step_count)
         bias_corr2 = 1.0 - (self.beta2 ** self.step_count)
 
         total_sq_norm = 0.0
         for name, param in params.items():
-            g = grads[name]
+            g = grads[name] * clip_coef if clip_coef < 1.0 else grads[name]
             m = self.m[name]
             v = self.v[name]
 
@@ -101,9 +152,9 @@ class AdamState:
             v_hat = v / bias_corr2
 
             if self.weight_decay > 0.0:
-                param.mul_(1.0 - self.lr * self.weight_decay)
+                param.mul_(1.0 - lr * self.weight_decay)
 
-            delta = (self.lr * m_hat) / (v_hat.sqrt() + self.eps)
+            delta = (lr * m_hat) / (v_hat.sqrt() + self.eps)
             param.add_(delta)
             total_sq_norm += float(delta.pow(2).sum().item())
 
@@ -144,6 +195,10 @@ class GenerationStats:
     mean_syntax_valid: float
     update_norm: float
     elapsed_sec: float
+    center_fitness: float = 0.0
+    sigma: float = 0.0
+    lr: float = 0.0
+    skipped_update: bool = False
 
 
 EvalBatchFn = Callable[[Sequence[BashTask]], tuple[float, dict[str, float]]]

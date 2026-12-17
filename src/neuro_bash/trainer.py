@@ -55,10 +55,16 @@ class NeuroEvolutionTrainer:
     def _eval_batch(self, tasks: Sequence[BashTask]) -> tuple[float, dict[str, float]]:
         prompts = [t.nl for t in tasks]
         outputs = self.generator.generate_batch(prompts)
+        ref_weight = self.config.evolution.ref_prob_weight
+        ref_probs: list[float] | None = None
+        if ref_weight > 0.0 and hasattr(self.generator, "score_reference_probs"):
+            refs = [t.primary_ref for t in tasks]
+            ref_probs = self.generator.score_reference_probs(prompts, refs)
+
         fits: list[float] = []
         asts: list[float] = []
         syns: list[float] = []
-        for task, out in zip(tasks, outputs):
+        for idx, (task, out) in enumerate(zip(tasks, outputs)):
             bd = evaluate_command_fitness(
                 raw_output=out.raw_text,
                 extracted_cmd=out.command,
@@ -66,7 +72,10 @@ class NeuroEvolutionTrainer:
                 enable_sandbox=self.config.benchmark.enable_sandbox,
                 sandbox_timeout=self.config.benchmark.sandbox_timeout_sec,
             )
-            fits.append(bd.fitness)
+            fit = bd.fitness
+            if ref_probs is not None and not bd.pred_unsafe:
+                fit = (1.0 - ref_weight) * fit + ref_weight * ref_probs[idx]
+            fits.append(fit)
             asts.append(bd.ast_f1)
             syns.append(1.0 if bd.syntax_valid else 0.0)
         n = max(1, len(fits))
@@ -107,6 +116,7 @@ class NeuroEvolutionTrainer:
                 generation=gen,
                 batch_size=self.config.evolution.train_batch_size,
                 seed=self.config.evolution.seed,
+                overlap=self.config.evolution.batch_overlap,
             )
             stats = self.strategy.step(batch, self._eval_batch, generation=gen)
             entry: dict[str, Any] = asdict(stats)
@@ -139,10 +149,12 @@ class NeuroEvolutionTrainer:
                 if "val_composite" in entry
                 else ""
             )
+            skip_str = " [skip]" if stats.skipped_update else ""
             print(
                 f"[Gen {gen:03d}/{self.config.evolution.generations:03d}] "
-                f"mean_fit={stats.mean_fitness:.4f} max_fit={stats.max_fitness:.4f} "
-                f"ast={stats.mean_ast_f1:.4f} syn={stats.mean_syntax_valid:.2%}"
+                f"center={stats.center_fitness:.4f} mean_fit={stats.mean_fitness:.4f} "
+                f"ast={stats.mean_ast_f1:.4f} syn={stats.mean_syntax_valid:.2%} "
+                f"sigma={stats.sigma:.5f}{skip_str}"
                 f"{val_str} ({stats.elapsed_sec:.1f}s)"
             )
 
@@ -192,11 +204,17 @@ class NeuroEvolutionTrainer:
         if self.history:
             gens = [h["generation"] for h in self.history]
             mean_fit = [h["mean_fitness"] for h in self.history]
-            max_fit = [h["max_fitness"] for h in self.history]
+            center_fit = [h.get("center_fitness", h["mean_fitness"]) for h in self.history]
+            ma_fit = [
+                sum(mean_fit[max(0, i - 4) : i + 1]) / len(mean_fit[max(0, i - 4) : i + 1])
+                for i in range(len(mean_fit))
+            ]
 
             fig, ax1 = plt.subplots(figsize=(8, 4.5))
-            ax1.plot(gens, mean_fit, label="Train Mean Fitness", color="#2563eb", linewidth=2)
-            ax1.plot(gens, max_fit, label="Train Max Fitness", color="#93c5fd", linestyle="--")
+            ax1.plot(gens, mean_fit, label="Train Mean Fitness", color="#93c5fd", alpha=0.8)
+            ax1.plot(gens, ma_fit, label="Train Mean (5-Gen MA)", color="#2563eb", linewidth=2)
+            if any(h.get("center_fitness") is not None for h in self.history):
+                ax1.plot(gens, center_fit, label="Center Fitness", color="#0f172a", linestyle=":")
             ax1.set_xlabel("Generation")
             ax1.set_ylabel("Fitness")
             ax1.grid(alpha=0.25)

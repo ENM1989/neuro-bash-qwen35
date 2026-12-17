@@ -5,6 +5,7 @@ from neuro_bash.evolution.base import (
     EvolutionStrategy,
     GenerationStats,
     centered_rank_transform,
+    pair_zscore_weights,
     zscore_transform,
 )
 from neuro_bash.evolution.eggroll import EggrollES
@@ -17,5 +18,6 @@ __all__ = [
     "GenerationStats",
     "LoRAES",
     "centered_rank_transform",
+    "pair_zscore_weights",
     "zscore_transform",
 ]

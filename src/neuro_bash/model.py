@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -255,3 +256,84 @@ class QwenBashGenerator:
                         GenerationOutput(raw_text=raw, command=extract_bash_command(raw))
                     )
         return outputs
+
+    def score_reference_probs(
+        self,
+        nl_instructions: Sequence[str],
+        ref_commands: Sequence[str],
+    ) -> list[float]:
+        """Compute smooth geometric-mean token probability P(ref | prompt)^(1/T) in [0, 1] without backprop."""
+        if not nl_instructions or len(nl_instructions) != len(ref_commands):
+            return []
+
+        pad_id = getattr(self.tokenizer, "pad_token_id", None)
+        if pad_id is None:
+            pad_id = getattr(self.tokenizer, "eos_token_id", 0) or 0
+
+        probs: list[float] = []
+        bs = self.config.batch_size
+        self.model.eval()
+        orig_padding_side = getattr(self.tokenizer, "padding_side", "left")
+        try:
+            self.tokenizer.padding_side = "right"
+            with torch.inference_mode():
+                for start in range(0, len(nl_instructions), bs):
+                    nl_chunk = nl_instructions[start : start + bs]
+                    ref_chunk = ref_commands[start : start + bs]
+
+                    seq_list: list[list[int]] = []
+                    prompt_lens: list[int] = []
+                    ref_lens: list[int] = []
+                    for nl, ref in zip(nl_chunk, ref_chunk):
+                        prompt_str = self.format_prompt(nl)
+                        p_ids = list(self.tokenizer(prompt_str, truncation=True)["input_ids"])
+                        r_ids = (
+                            list(self.tokenizer(ref.strip(), add_special_tokens=False)["input_ids"])
+                            if ref.strip()
+                            else []
+                        )
+                        seq_list.append(p_ids + r_ids)
+                        prompt_lens.append(len(p_ids))
+                        ref_lens.append(len(r_ids))
+
+                    max_len = max((len(s) for s in seq_list), default=1)
+                    input_ids = torch.full(
+                        (len(seq_list), max_len),
+                        int(pad_id),
+                        dtype=torch.long,
+                        device=self.device,
+                    )
+                    attn_mask = torch.zeros(
+                        (len(seq_list), max_len),
+                        dtype=torch.long,
+                        device=self.device,
+                    )
+                    for b_idx, seq in enumerate(seq_list):
+                        if seq:
+                            input_ids[b_idx, : len(seq)] = torch.tensor(
+                                seq, dtype=torch.long, device=self.device
+                            )
+                            attn_mask[b_idx, : len(seq)] = 1
+
+                    logits = self.model(input_ids=input_ids, attention_mask=attn_mask).logits
+                    shift_logits = logits[:, :-1, :].float()
+                    shift_labels = input_ids[:, 1:]
+                    log_probs = torch.log_softmax(shift_logits, dim=-1)
+                    token_log_probs = torch.gather(
+                        log_probs, dim=-1, index=shift_labels.unsqueeze(-1)
+                    ).squeeze(-1)
+
+                    for b_idx, (p_len, r_len) in enumerate(zip(prompt_lens, ref_lens)):
+                        if r_len <= 0 or p_len <= 0:
+                            probs.append(0.0)
+                            continue
+                        start_pos = p_len - 1
+                        end_pos = min(start_pos + r_len, token_log_probs.shape[1])
+                        if end_pos <= start_pos:
+                            probs.append(0.0)
+                            continue
+                        mean_lp = float(token_log_probs[b_idx, start_pos:end_pos].mean().item())
+                        probs.append(float(max(0.0, min(1.0, math.exp(mean_lp)))))
+        finally:
+            self.tokenizer.padding_side = orig_padding_side
+        return probs

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch import nn
 
 from neuro_bash.config import EvolutionConfig
 from neuro_bash.dataset import BashTask
+from neuro_bash.evolution.base import pair_zscore_weights
 from neuro_bash.evolution.eggroll import EggrollES
 from neuro_bash.evolution.lora_es import LoRAES
 from neuro_bash.model import discover_text_linear_full_names, discover_text_linear_modules
@@ -147,3 +149,41 @@ def test_eggroll_es_determinism_and_convergence(tmp_path: Path) -> None:
     assert loaded_gen == 15
     for k in es.delta_params:
         assert torch.allclose(es.delta_params[k], es2.delta_params[k], atol=1e-6)
+
+
+def test_pair_zscore_and_zero_signal_skip_and_adapt_sigma() -> None:
+    base_scores = [0.4, 0.2, 0.1, 0.5, 0.9, 0.9]
+    shifted = [s + 10.0 for s in base_scores]
+    w1 = pair_zscore_weights(base_scores)
+    w2 = pair_zscore_weights(shifted)
+    assert np.allclose(w1, w2)
+    assert w1[0] > 0.0 and w1[1] < 0.0 and w1[2] == 0.0
+    assert np.allclose(pair_zscore_weights([0.5, 0.5, 0.5, 0.5]), 0.0)
+
+    # Zero-signal batch must leave master weights untouched and increase sigma
+    torch.manual_seed(0)
+    model = _DummyVisionAndTextModel(dim=8)
+    cfg = EvolutionConfig(
+        strategy="lora_es",
+        generations=10,
+        population_size=8,
+        sigma=1e-3,
+        lr=1e-3,
+        adapt_sigma=True,
+        sigma_max=5e-3,
+    )
+    es = LoRAES(model, cfg)
+    es.attach()
+    before = {k: v.clone() for k, v in es.master_params.items()}
+    stats = es.step(
+        _make_dummy_tasks(),
+        lambda _tasks: (0.42, {"ast_f1": 0.5, "syntax_valid": 1.0}),
+        generation=1,
+    )
+    assert stats.skipped_update is True
+    assert stats.update_norm == 0.0
+    assert stats.center_fitness == 0.42
+    assert es.current_sigma > cfg.sigma
+    assert es.current_sigma <= cfg.sigma_max
+    for k, tensor in es.master_params.items():
+        assert torch.equal(tensor, before[k])

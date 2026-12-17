@@ -32,8 +32,8 @@ class EvolutionConfig(BaseModel):
 
     strategy: Literal["lora_es", "eggroll"] = "lora_es"
     generations: int = Field(default=60, ge=1)
-    population_size: int = Field(default=16, ge=2)
-    train_batch_size: int = Field(default=16, ge=1)
+    population_size: int = Field(default=24, ge=2)
+    train_batch_size: int = Field(default=24, ge=1)
     sigma: float = Field(default=1e-3, gt=0.0)
     lr: float = Field(default=2e-4, gt=0.0)
     weight_decay: float = Field(default=1e-2, ge=0.0)
@@ -43,7 +43,14 @@ class EvolutionConfig(BaseModel):
     lora_r: int = Field(default=8, ge=1)
     lora_alpha: int = Field(default=16, ge=1)
     eggroll_rank: int = Field(default=4, ge=1)
-    fitness_shaping: Literal["centered_rank", "zscore"] = "centered_rank"
+    fitness_shaping: Literal["pair_zscore", "centered_rank", "zscore"] = "pair_zscore"
+    ref_prob_weight: float = Field(default=0.20, ge=0.0, le=0.5)
+    batch_overlap: float = Field(default=0.5, ge=0.0, lt=1.0)
+    max_grad_norm: float = Field(default=1.0, gt=0.0)
+    lr_min_ratio: float = Field(default=0.1, gt=0.0, le=1.0)
+    adapt_sigma: bool = True
+    sigma_min: float = Field(default=2e-4, gt=0.0)
+    sigma_max: float = Field(default=5e-3, gt=0.0)
     eval_every: int = Field(default=5, ge=1)
     seed: int = 42
 
