@@ -31,6 +31,9 @@ def test_check_bash_syntax() -> None:
     assert check_bash_syntax("find . -type f -name '*.py' | wc -l")
     assert not check_bash_syntax("")
     assert not check_bash_syntax("if [ -f foo; then echo ok")
+    assert not check_bash_syntax("echo \x00")
+    assert not check_bash_syntax("echo \udce6 (")
+    assert not check_bash_syntax("echo 文 (")
 
 
 def test_ast_similarity_and_exact_match() -> None:

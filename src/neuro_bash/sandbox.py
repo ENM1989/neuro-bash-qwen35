@@ -57,6 +57,8 @@ def is_safe_for_sandbox(cmd: str) -> tuple[bool, str]:
     cleaned = cmd.strip()
     if not cleaned:
         return False, "empty command"
+    if "\x00" in cleaned:
+        return False, "null byte blocked"
     if _FORK_BOMB_RE.search(cleaned):
         return False, "fork bomb pattern blocked"
     if _SYS_MOD_CMD_RE.search(cleaned):

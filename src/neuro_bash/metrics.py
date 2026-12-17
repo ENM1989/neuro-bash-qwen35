@@ -17,18 +17,18 @@ _BASH_OPERATORS = {"|", "||", "&&", ";", ">", ">>", "<", "<<", "2>", "2>&1", "&"
 def check_bash_syntax(cmd: str, timeout: float = 2.0) -> bool:
     """Verify GNU Bash syntax validity using `bash -n`."""
     cleaned = cmd.strip()
-    if not cleaned:
+    if not cleaned or "\x00" in cleaned:
         return False
     try:
         proc = subprocess.run(
             ["bash", "-n", "-c", cleaned],
-            capture_output=True,
-            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             timeout=timeout,
             check=False,
         )
         return proc.returncode == 0
-    except (subprocess.TimeoutExpired, OSError):
+    except (subprocess.TimeoutExpired, OSError, ValueError, UnicodeError):
         return False
 
 
